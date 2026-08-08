@@ -23,4 +23,18 @@ start_broker powertrain
 if ./build/test_vbus; then :; else fail=1; fi
 stop_broker
 
+echo "== integration_test =="
+start_broker powertrain diag
+./build/bms  2> build/bms.log &
+BMS_PID=$!
+./build/vcu  2> build/vcu.log &
+VCU_PID=$!
+./build/sensor 2> build/sensor.log &
+SNS_PID=$!
+sleep 0.3
+if python3 tests/integration_test.py "$BMS_PID"; then :; else fail=1; fi
+kill "$BMS_PID" "$VCU_PID" "$SNS_PID" 2> build/kill.log
+wait "$BMS_PID" "$VCU_PID" "$SNS_PID" 2> build/kill.log
+stop_broker
+
 if [ "$fail" = 0 ]; then echo "ALL TESTS PASSED"; else echo "TESTS FAILED"; exit 1; fi

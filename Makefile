@@ -3,7 +3,8 @@ CC      := cc
 CFLAGS  := -std=c11 -Wall -Wextra -Werror -O2 -Ivbus -Icommon -Ibuild/gen
 BUILD   := build
 
-BINS := $(BUILD)/vbus_broker $(BUILD)/test_vbus $(BUILD)/test_dbc
+BINS := $(BUILD)/vbus_broker $(BUILD)/test_vbus $(BUILD)/test_dbc \
+        $(BUILD)/bms $(BUILD)/vcu $(BUILD)/sensor
 
 GEN := $(BUILD)/gen/dbc_powertrain.h
 
@@ -27,6 +28,17 @@ $(BUILD)/test_vbus: tests/test_vbus.c $(BUILD)/vbus.o | $(BUILD)
 
 $(BUILD)/test_dbc: tests/test_dbc.c $(GEN) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ tests/test_dbc.c
+
+NODE_DEPS := $(BUILD)/vbus.o $(GEN) common/checks.h common/tick.h common/node.h
+
+$(BUILD)/bms: nodes/bms/main.c $(NODE_DEPS) | $(BUILD)
+	$(CC) $(CFLAGS) -o $@ nodes/bms/main.c $(BUILD)/vbus.o -lm
+
+$(BUILD)/vcu: nodes/vcu/main.c $(NODE_DEPS) | $(BUILD)
+	$(CC) $(CFLAGS) -o $@ nodes/vcu/main.c $(BUILD)/vbus.o -lm
+
+$(BUILD)/sensor: nodes/sensor/main.c $(NODE_DEPS) | $(BUILD)
+	$(CC) $(CFLAGS) -o $@ nodes/sensor/main.c $(BUILD)/vbus.o -lm
 
 test: all
 	./tests/run_tests.sh
