@@ -4,7 +4,7 @@ CFLAGS  := -std=c11 -Wall -Wextra -Werror -O2 -Ivbus -Icommon -Ibuild/gen
 BUILD   := build
 
 BINS := $(BUILD)/vbus_broker $(BUILD)/test_vbus $(BUILD)/test_dbc \
-        $(BUILD)/bms $(BUILD)/vcu $(BUILD)/sensor
+        $(BUILD)/bms $(BUILD)/vcu $(BUILD)/sensor $(BUILD)/gateway
 
 GEN := $(BUILD)/gen/dbc_powertrain.h
 
@@ -39,6 +39,9 @@ $(BUILD)/vcu: nodes/vcu/main.c $(NODE_DEPS) | $(BUILD)
 
 $(BUILD)/sensor: nodes/sensor/main.c $(NODE_DEPS) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ nodes/sensor/main.c $(BUILD)/vbus.o -lm
+
+$(BUILD)/gateway: nodes/gateway/main.c $(NODE_DEPS) | $(BUILD)
+	$(CC) $(CFLAGS) -o $@ nodes/gateway/main.c $(BUILD)/vbus.o -lm
 
 test: all
 	./tests/run_tests.sh
