@@ -1,7 +1,7 @@
 // Sensor ECU: wheel speeds + IMU at 20 ms. The vehicle "drives" a canned
 // profile: accelerate, cruise, brake, repeat, with a little per-wheel noise.
-// SIGUSR1 freezes output (stuck-sensor fault) so the VCU's staleness
-// detection can be exercised.
+// SIGUSR1 toggles a dead-sensor fault: the node stays alive but stops
+// transmitting, so the VCU's staleness supervision can be exercised.
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -53,8 +53,9 @@ int main(void) {
         if (r < 0) break;
         uint64_t now = now_ms();
         if (!ticker_due(&tick, now)) continue;
+        if (g_frozen) continue; // dead sensor: no frames on the bus
 
-        if (!g_frozen) {
+        {
             // 24 s driving cycle: 8 s accel to ~90, 8 s cruise, 8 s brake
             float phase = (float)((now - t0) % 24000u) / 1000.0f;
             if (phase < 8.0f) accel = 0.32f;
