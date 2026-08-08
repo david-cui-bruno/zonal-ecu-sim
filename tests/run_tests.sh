@@ -15,6 +15,9 @@ stop_broker() {
     wait "$BROKER_PID" 2> build/kill.log
 }
 
+echo "== test_dbc =="
+if ./build/test_dbc; then :; else fail=1; fi
+
 echo "== test_vbus =="
 start_broker powertrain
 if ./build/test_vbus; then :; else fail=1; fi

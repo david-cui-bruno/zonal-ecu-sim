@@ -1,0 +1,54 @@
+VERSION "1.0 zonal-ecu-sim powertrain message set"
+
+NS_ :
+
+BS_:
+
+BU_: BMS VCU SNS GW TESTER
+
+BO_ 257 BMS_PackStatus: 12 BMS
+ SG_ PackVoltage : 0|16@1+ (0.01,0) [0|500] "V" VCU,GW
+ SG_ PackCurrent : 16|16@1- (0.1,0) [-1000|1000] "A" VCU,GW
+ SG_ Soc : 32|8@1+ (0.4,0) [0|100] "%" VCU,GW
+ SG_ MaxCellTemp : 40|8@1+ (1,-40) [-40|215] "degC" VCU,GW
+ SG_ MinCellMv : 48|12@1+ (1,2000) [2000|6095] "mV" VCU,GW
+ SG_ MaxCellMv : 60|12@1+ (1,2000) [2000|6095] "mV" VCU,GW
+ SG_ ContactorState : 72|3@1+ (1,0) [0|7] "" VCU,GW
+ SG_ FaultFlags : 75|8@1+ (1,0) [0|255] "" VCU,GW
+ SG_ Counter : 83|4@1+ (1,0) [0|15] "" VCU,GW
+ SG_ Crc : 88|8@1+ (1,0) [0|255] "" VCU,GW
+
+BO_ 272 VCU_TorqueCmd: 8 VCU
+ SG_ TorqueReq : 0|16@1- (0.1,0) [-3000|3000] "Nm" BMS,GW
+ SG_ TorqueLimit : 16|16@1+ (0.1,0) [0|3000] "Nm" BMS,GW
+ SG_ DriveMode : 32|3@1+ (1,0) [0|7] "" BMS,GW
+ SG_ DegradedReason : 35|4@1+ (1,0) [0|15] "" BMS,GW
+ SG_ Counter : 40|4@1+ (1,0) [0|15] "" BMS,GW
+ SG_ Crc : 56|8@1+ (1,0) [0|255] "" BMS,GW
+
+BO_ 288 SNS_WheelSpeed: 12 SNS
+ SG_ WheelFl : 0|16@1+ (0.01,0) [0|600] "km/h" VCU,GW
+ SG_ WheelFr : 16|16@1+ (0.01,0) [0|600] "km/h" VCU,GW
+ SG_ WheelRl : 32|16@1+ (0.01,0) [0|600] "km/h" VCU,GW
+ SG_ WheelRr : 48|16@1+ (0.01,0) [0|600] "km/h" VCU,GW
+ SG_ Counter : 64|4@1+ (1,0) [0|15] "" VCU,GW
+ SG_ Crc : 88|8@1+ (1,0) [0|255] "" VCU,GW
+
+BO_ 289 SNS_Imu: 12 SNS
+ SG_ AccelX : 0|16@1- (0.001,0) [-32|32] "g" VCU,GW
+ SG_ AccelY : 16|16@1- (0.001,0) [-32|32] "g" VCU,GW
+ SG_ AccelZ : 32|16@1- (0.001,0) [-32|32] "g" VCU,GW
+ SG_ YawRate : 48|16@1- (0.01,0) [-300|300] "deg/s" VCU,GW
+ SG_ Counter : 64|4@1+ (1,0) [0|15] "" VCU,GW
+ SG_ Crc : 88|8@1+ (1,0) [0|255] "" VCU,GW
+
+BA_DEF_ BO_ "GenMsgCycleTime" INT 0 10000;
+BA_DEF_DEF_ "GenMsgCycleTime" 0;
+BA_ "GenMsgCycleTime" BO_ 257 100;
+BA_ "GenMsgCycleTime" BO_ 272 20;
+BA_ "GenMsgCycleTime" BO_ 288 20;
+BA_ "GenMsgCycleTime" BO_ 289 20;
+
+VAL_ 257 ContactorState 0 "OPEN" 1 "PRECHARGE" 2 "CLOSED" 3 "FAULT_LATCHED" ;
+VAL_ 272 DriveMode 0 "PARK" 1 "NEUTRAL" 2 "DRIVE" 3 "REVERSE" 4 "LIMP" ;
+VAL_ 272 DegradedReason 0 "NONE" 1 "BMS_STALE" 2 "SENSOR_STALE" 3 "BMS_FAULT" 4 "OVERTEMP_DERATE" ;
