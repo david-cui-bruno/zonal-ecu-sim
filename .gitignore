@@ -1,3 +1,4 @@
 build/
 *.sock
 .DS_Store
+.venv-check/

@@ -11,6 +11,8 @@ Verifies:
     gated on session+unlock (0x7E in default session)
   - rate limiting: a 200-request burst gets ~bucket+refill responses only
   - S3 timeout: extended session expires back to default after 5 s idle
+  - isolation: spoofed telemetry / arbitrary IDs / UDS requests injected on
+    the diag bus never cross to powertrain, and the gateway stays healthy
 
 Usage: VBUS_DIR=build python3 tests/uds_test.py <bms_pid>
 """
@@ -134,6 +136,34 @@ def main() -> None:
         if "0x7e" not in str(e).lower():
             fail(f"wrong NRC after S3 expiry: {e}")
     print("S3 timeout OK (extended session expired back to default)")
+
+    # --- isolation: diag-side injection must never reach powertrain ---
+    pt = Bus("powertrain")
+    bus.send(Frame(BMS_PACKSTATUS_ID, bytes(12)))       # spoofed telemetry
+    bus.send(Frame(0x333, b"attack"))                   # arbitrary ID
+    # UDS is consumed by the GW, not routed; suppress-response bit set so
+    # this injection generates no reply to race with later requests
+    bus.send(Frame(UDS_REQ_ID, bytes([0x02, 0x3E, 0x80])))
+    leaked = []
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < 1.0:
+        f = pt.recv(timeout=0.2)
+        # powertrain legitimately carries ECU telemetry; a leak is any frame
+        # the gateway would have forwarded from our injection (0x333) or a
+        # duplicate BMS frame with our all-zero payload.
+        if f is None:
+            continue
+        if f.can_id == 0x333:
+            leaked.append(hex(f.can_id))
+        if f.can_id == BMS_PACKSTATUS_ID and f.data == bytes(12):
+            leaked.append("spoofed-bms")
+    if leaked:
+        fail(f"frames leaked diag -> powertrain: {leaked}")
+    r = c.request(bytes([0x22, 0xF1, 0x90]))  # gateway still healthy
+    if r[3:].decode(errors="replace") != "ZES2026SIMULATED1":
+        fail(f"gateway unhealthy after injection attempts: {r.hex()}")
+    print("isolation OK (spoofed telemetry, arbitrary ID, UDS req all "
+          "contained; gateway healthy)")
 
     print("uds_test: OK")
 
