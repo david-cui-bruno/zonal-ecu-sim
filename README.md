@@ -27,40 +27,66 @@ bus.
             └────────────┘
 ```
 
-- **vbus/** — the virtual CAN-FD bus: a Unix-socket frame broker + `vcan_*` client
-  library with SocketCAN-like `read_frame`/`write_frame` semantics.
+- **vbus/** — the virtual CAN-FD bus: a Unix-socket frame broker + `vcan_*`
+  client library with SocketCAN-like send/recv semantics. (Stream sockets with
+  fixed-size framing; macOS has no AF_UNIX seqpacket.)
 - **dbc/** — `powertrain.dbc` defines every signal (scaling, ranges, units).
   Node code does NOT hand-roll offsets: `tools/dbcgen.py` generates
-  pack/unpack headers from the DBC at build time.
-- **nodes/bms/** — cell voltages/temps (simulated pack), SOC estimate,
-  contactor state machine with fault latching, 100 ms telemetry.
-- **nodes/vcu/** — torque request arbitration, drive-mode state machine,
-  degraded-mode logic when BMS or sensor data goes stale.
-- **nodes/sensor/** — wheel speed + IMU frames at 20 ms.
-- **nodes/gateway/** — two buses, static routing table, UDS server
-  (0x10 session control, 0x22 read-by-DID, 0x27 seed/key security access,
-  0x19 read DTCs, 0x2E write-by-DID), ISO-TP segmentation.
-- **tester/** — Python UDS client + `busmon` (load %, per-ID Hz, stale detect).
-- **tests/** — unit tests (Unity) for CRC/counter/ISO-TP/state machines,
-  plus an end-to-end pytest that boots the whole network and injects faults.
+  pack/unpack headers from the DBC at build time, with C types sized from
+  physical ranges (a raw u8 temp with a -40 offset comes out `int16_t`).
+- **nodes/bms/** — simulated pack (SOC integration, IR sag, thermal model),
+  contactor state machine (OPEN → PRECHARGE → CLOSED → FAULT_LATCHED) with
+  latching overtemp/undervolt faults, 100 ms telemetry. `SIGUSR1` injects a
+  thermal-runaway event.
+- **nodes/vcu/** — torque arbitration pipeline (pedal → SOC derate → thermal
+  derate → degraded caps → contactor gate), drive-mode state machine with
+  LIMP entry/recovery, staleness supervision of BMS (350 ms) and sensor
+  (100 ms) inputs.
+- **nodes/sensor/** — wheel speed + IMU frames at 20 ms driving a canned
+  accel/cruise/brake cycle. `SIGUSR1` freezes output (stuck-sensor fault).
+- **nodes/gateway/** — bridges powertrain and diag buses: telemetry mirrored
+  out via a static allowlist, nothing crosses inbound except UDS; token-bucket
+  rate limit on the untrusted diag side; UDS server over ISO-TP:
+  0x10 sessions (with S3 timeout), 0x3E tester present, 0x22 read-by-DID
+  (VIN, SW version, live pack snapshot as a multi-frame response),
+  0x19 read DTCs by status mask, 0x14 clear DTCs, 0x27 seed/key security
+  access, 0x11 ECU reset gated on extended session + unlock.
+- **tools/** — `dbcgen.py` (codegen), `vbuspy.py` (Python bus client +
+  decoders), `diag_tester.py` (UDS client: vin/snapshot/dtcs/clear-dtcs/
+  unlock, plus a `monitor` bus analyzer with per-ID frame stats).
+- **tests/** — C unit tests (DBC roundtrip incl. byte-straddling 12-bit
+  signals; bus semantics: no local echo, FIFO order, timeouts) and two
+  end-to-end Python suites that boot the real network:
+  `integration_test.py` (startup sequence, torque flow, overtemp fault
+  cascade, CRC audit of every observed frame) and `uds_test.py` (mirroring,
+  multi-frame ISO-TP, DTC lifecycle, security gating + invalid key NRCs,
+  rate-limit burst behavior).
 
 ## Fault handling demonstrated
 
-- Rolling-counter + CRC8 validation on every safety-relevant frame.
-- Timeout supervision: VCU derates torque to 50% on stale sensor data,
-  opens contactors via BMS request on lost BMS heartbeat.
-- Bus-off recovery with exponential backoff.
-- DTCs latched with freeze-frame data, readable/clearable over UDS.
+- Rolling-counter + CRC-8 (SAE J1850) validation on every frame; the
+  integration test CRC-audits all observed traffic.
+- Timeout supervision: VCU caps torque at 30% on stale sensor data, drops to
+  LIMP (10%) on stale/faulted BMS, and gates torque to zero unless contactors
+  are confirmed CLOSED.
+- Latching faults: BMS overtemp/undervolt open the contactors permanently
+  (until reset); the VCU recovers from staleness but not from latched faults.
+- DTCs derived from live fault flags, readable/clearable over UDS.
 
 ## Build & run
 
 ```bash
-make            # builds bus broker, all four nodes, runs unit tests
-make network    # boots broker + 4 nodes, prints supervised status
-make demo       # network + scripted fault injection + busmon capture
-pytest tester/  # end-to-end: UDS session, DTC read, node-drop degradation
+make test        # unit + live-network integration + UDS suites
+./run.sh         # boot broker + all four ECUs in the foreground
+
+# in another terminal:
+VBUS_DIR=build python3 tools/diag_tester.py monitor    # watch the vehicle
+VBUS_DIR=build python3 tools/diag_tester.py snapshot   # UDS pack snapshot
+VBUS_DIR=build python3 tools/diag_tester.py dtcs
+VBUS_DIR=build python3 tools/diag_tester.py unlock     # seed/key + ECU reset
+kill -USR1 $(pgrep -f build/bms)                       # inject overtemp
 ```
 
 No hardware required. Port to real hardware = swap `vbus/` for SocketCAN on a
 Linux SBC or an MCU CAN driver; node code is `-Wall -Wextra -Werror` C11 with
-no dynamic allocation after init.
+no dynamic allocation.
