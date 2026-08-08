@@ -4,11 +4,13 @@
 Verifies:
   - telemetry mirroring powertrain -> diag (allowlist)
   - RDBI: VIN, SW version, live pack snapshot (multi-frame ISO-TP response)
-  - DTCs: none stored at boot; after overtemp injection P0A9B is
-    ACTIVE+STORED; clear resets STORED for inactive DTCs only
+  - DTCs: none stored at boot; after overtemp injection P0A9B is ACTIVE
+    (and therefore STORED); 0x14 clear resets STORED, but the still-active
+    fault immediately re-stores it, so ACTIVE must survive a clear
   - SecurityAccess: wrong key rejected (0x35), right key unlocks, ECUReset
     gated on session+unlock (0x7E in default session)
   - rate limiting: a 200-request burst gets ~bucket+refill responses only
+  - S3 timeout: extended session expires back to default after 5 s idle
 
 Usage: VBUS_DIR=build python3 tests/uds_test.py <bms_pid>
 """
@@ -92,7 +94,19 @@ def main() -> None:
             for i in range(0, len(body) - 3, 4)}
     if 0x0A9B00 not in dtcs:
         fail(f"overtemp DTC not active: {[hex(d) for d in dtcs]}")
-    print("DTCs OK (P0A9B active+stored after overtemp injection)")
+    # 0x14 clear: must ack; the still-active fault must re-store immediately
+    r = c.request(bytes([0x14, 0xFF, 0xFF, 0xFF]))
+    if r[0] != 0x54:
+        fail(f"ClearDTC not acknowledged: {r.hex()}")
+    time.sleep(0.3)  # next BMS frame re-latches the stored bit
+    r = c.request(bytes([0x19, 0x02, 0x01]))
+    body = r[3:]
+    dtcs = {(body[i] << 16) | (body[i + 1] << 8) | body[i + 2]
+            for i in range(0, len(body) - 3, 4)}
+    if 0x0A9B00 not in dtcs:
+        fail("active overtemp DTC vanished after clear (should re-report)")
+    print("DTCs OK (P0A9B active after injection; 0x14 clear acked; "
+          "active fault re-reports post-clear)")
 
     # --- rate limiting: hammer TesterPresent, count responses ---
     got = 0
@@ -109,6 +123,17 @@ def main() -> None:
     if got == 0 or got > 130:
         fail(f"rate limiter looks wrong: {got} responses to 200-burst")
     print(f"rate limiting OK ({got}/200 responses passed the token bucket)")
+
+    # --- S3 timeout: extended session must expire back to default ---
+    c.request(bytes([0x10, 0x03]))
+    time.sleep(5.3)  # S3_TIMEOUT_MS = 5000
+    try:
+        c.request(bytes([0x27, 0x01]))
+        fail("extended session survived S3 timeout")
+    except UdsError as e:
+        if "0x7e" not in str(e).lower():
+            fail(f"wrong NRC after S3 expiry: {e}")
+    print("S3 timeout OK (extended session expired back to default)")
 
     print("uds_test: OK")
 

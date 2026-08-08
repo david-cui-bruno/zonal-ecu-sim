@@ -34,7 +34,7 @@ SNS_PID=$!
 ./build/gateway 2> build/gateway.log &
 GW_PID=$!
 sleep 0.3
-if python3 tests/integration_test.py "$BMS_PID"; then :; else fail=1; fi
+if python3 tests/integration_test.py "$BMS_PID" "$SNS_PID"; then :; else fail=1; fi
 kill "$BMS_PID" "$VCU_PID" "$SNS_PID" "$GW_PID" 2> build/kill.log
 wait "$BMS_PID" "$VCU_PID" "$SNS_PID" "$GW_PID" 2> build/kill.log
 stop_broker

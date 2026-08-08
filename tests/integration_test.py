@@ -4,13 +4,15 @@
 Phases:
   1. Startup: BMS goes OPEN -> PRECHARGE -> CLOSED; VCU PARK -> DRIVE;
      torque starts flowing (nonzero TorqueReq with contactors closed).
-  2. Fault injection: SIGUSR1 to BMS (overtemp). BMS must latch
-     FAULT_LATCHED and zero its telemetry current; VCU must drop to LIMP
-     and gate torque to 0 (contactors no longer CLOSED).
-  3. Frame integrity: every observed frame must pass CRC.
+  2. Sensor staleness: SIGSTOP the sensor node. VCU must flag SENSOR_STALE
+     and cap torque at 30% (90 Nm) while staying in DRIVE. SIGCONT must
+     recover to full limit.
+  3. Fault injection: SIGUSR1 to BMS (overtemp). BMS must latch
+     FAULT_LATCHED; VCU must drop to LIMP and gate torque to 0.
+  4. Frame integrity: every observed frame must pass CRC.
 
 Run via tests/run_tests.sh (which owns broker/node lifecycle), or standalone:
-  VBUS_DIR=build python3 tests/integration_test.py <bms_pid>
+  VBUS_DIR=build python3 tests/integration_test.py <bms_pid> <sensor_pid>
 """
 import os
 import signal
@@ -55,6 +57,7 @@ def collect(bus: Bus, seconds: float) -> dict[int, list[dict]]:
 
 def main() -> None:
     bms_pid = int(sys.argv[1])
+    sensor_pid = int(sys.argv[2])
     bus = Bus("powertrain")
 
     # --- phase 1: startup reaches steady state ---
@@ -80,7 +83,30 @@ def main() -> None:
           f"torque up to {max(v['torque_req'] for v in vcu_frames):.1f} Nm, "
           f"{len(bms_frames)} BMS / {len(vcu_frames)} VCU frames, all CRCs valid")
 
-    # --- phase 2: overtemp fault cascade ---
+    # --- phase 2: sensor staleness degrades, recovery restores ---
+    DR_SENSOR_STALE = 2
+    os.kill(sensor_pid, signal.SIGSTOP)
+    try:
+        time.sleep(0.3)  # > SNS_STALE_MS, drain in-flight frames
+        obs = collect(bus, 1.0)
+        vcu_frames = obs[VCU_TORQUECMD_ID]
+        tail = vcu_frames[-20:]
+        if not all(v["degraded"] == DR_SENSOR_STALE for v in tail):
+            fail(f"SENSOR_STALE not flagged: {tail[-3:]}")
+        if not all(abs(v["torque_limit"] - 90.0) < 0.2 for v in tail):
+            fail(f"stale-sensor cap not 90 Nm: {tail[-3:]}")
+        if not all(v["mode"] == DM_DRIVE for v in tail):
+            fail(f"mode left DRIVE on sensor staleness: {tail[-3:]}")
+    finally:
+        os.kill(sensor_pid, signal.SIGCONT)
+    obs = collect(bus, 1.0)
+    last = obs[VCU_TORQUECMD_ID][-1]
+    if last["degraded"] != 0 or last["torque_limit"] < 200.0:
+        fail(f"no recovery after sensor resumed: {last}")
+    print("phase 2 OK: sensor freeze -> SENSOR_STALE, 90 Nm cap, DRIVE held; "
+          "recovery restores full limit")
+
+    # --- phase 3: overtemp fault cascade ---
     os.kill(bms_pid, signal.SIGUSR1)
     obs = collect(bus, 2.0)
     bms_frames, vcu_frames = obs[BMS_PACKSTATUS_ID], obs[VCU_TORQUECMD_ID]
@@ -93,7 +119,7 @@ def main() -> None:
         fail(f"VCU did not enter LIMP: {vcu_frames[-1]}")
     if vcu_frames[-1]["torque_req"] != 0:
         fail(f"torque not gated to zero after fault: {vcu_frames[-1]}")
-    print(f"phase 2 OK: overtemp -> FAULT_LATCHED (temp {bms_frames[-1]['max_temp']} C), "
+    print(f"phase 3 OK: overtemp -> FAULT_LATCHED (temp {bms_frames[-1]['max_temp']} C), "
           f"VCU LIMP, torque gated to 0")
 
     print("integration_test: OK")
