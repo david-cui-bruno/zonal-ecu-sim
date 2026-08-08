@@ -43,7 +43,7 @@ bus.
   LIMP entry/recovery, staleness supervision of BMS (350 ms) and sensor
   (100 ms) inputs.
 - **nodes/sensor/** — wheel speed + IMU frames at 20 ms driving a canned
-  accel/cruise/brake cycle. `SIGUSR1` freezes output (stuck-sensor fault).
+  accel/cruise/brake cycle. `SIGUSR1` toggles a dead-sensor fault (stops transmitting).
 - **nodes/gateway/** — bridges powertrain and diag buses: telemetry mirrored
   out via a static allowlist, nothing crosses inbound except UDS; token-bucket
   rate limit on the untrusted diag side; UDS server over ISO-TP:
